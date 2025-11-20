@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Notion DOM Viewer</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      display: flex;
+      height: 100vh;
+    }
+
+   
+
+
+    .page-list-item {
+      padding: 8px 6px;
+      margin-bottom: 4px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+
+    .page-list-item:hover {
+      background: #f3f3f3;
+    }
+
+    .page-list-item.active {
+      background: #e3f2ff;
+    }
+
+    .content {
+      flex: 1;
+      padding: 24px 40px;
+      box-sizing: border-box;
+      overflow-y: auto;
+      background: #fafafa;
+    }
+
+    #page-meta {
+      margin-bottom: 16px;
+    }
+
+    .page-title {
+      margin: 0 0 4px 0;
+      font-size: 28px;
+      font-weight: 700;
+    }
+
+    .page-info {
+      font-size: 12px;
+      color: #666;
+      margin-bottom: 12px;
+    }
+
+    .block-wrapper {
+      margin: 4px 0;
+    }
+
+    .content h1, .content h2, .content h3 {
+      margin-top: 1.5rem;
+      margin-bottom: 0.5rem;
+    }
+
+    .content p {
+      line-height: 1.6;
+      margin: 0.4rem 0;
+    }
+
+    .content img,
+    .block-wrapper img {
+      max-width: 100%;
+      border-radius: 8px;
+      margin: 12px auto;
+      display: block;
+    }
+
+    /* Some Notion-ish CSS variables so their inline styles look okay */
+    :root {
+      --c-texPri: #222;
+      --c-texSec: #666;
+      --c-texTer: #999;
+      --c-bacPri: #fff;
+      --ca-graBacSecTra: rgba(15, 15, 15, 0.03);
+      --ca-borSecTra: rgba(15, 15, 15, 0.1);
+      --c-regEmoCol: #111;
+      --ca-sidIteSelBac: #e3f2ff;
+    }
+  </style>
+</head>
+<body>
+  <div class="sidebar">
+    <h2>Notion Pages</h2>
+    <div id="page-list"></div>
+  </div>
+
+  <div class="content">
+    <div id="page-meta"></div>
+    <div id="page-content"></div>
+  </div>
+
+  <script>
+    const API_BASE = "http://localhost:4000";
+
+    const pageListEl = document.getElementById("page-list");
+    const pageMetaEl = document.getElementById("page-meta");
+    const pageContentEl = document.getElementById("page-content");
+
+    let currentPageId = null;
+    function isSidebarBlock(block) {
+  if (!block) return false;
+
+  const text = (block.text || "").trim();
+  // Anything with these exact labels – skip
+  if (
+    text === "New page" ||
+    text === "Getting Started" ||
+    text === "Trash"
+  ) {
+    return true;
+  }
+
+  const html = (block.html || "") + (block.outer_html || "");
+  // Notion sidebar items usually have role="treeitem"
+  if (html.includes('role="treeitem"')) {
+    return true;
+  }
+
+  return false;
+}
+
+    // Make Notion's relative image URLs absolute so they load
+    function fixImages(rootEl) {
+    const imgs = rootEl.querySelectorAll("img");
+    imgs.forEach((img, idx) => {
+      const originalSrc = img.getAttribute("src");
+      console.log("🖼 Found <img>", idx, "original src:", originalSrc);
+
+      if (!originalSrc) return;
+
+      // Already absolute? Then leave it as-is
+      if (originalSrc.startsWith("http://") || originalSrc.startsWith("https://")) {
+        console.log("   ↪ already absolute, keeping as:", originalSrc);
+        return;
+      }
+
+      // Notion DOM export: /image/attachment%3A...
+      if (originalSrc.startsWith("/image/")) {
+        const fixed = "https://www.notion.so" + originalSrc;
+        img.src = fixed;
+        console.log("   ✅ fixed to:", fixed);
+        return;
+      }
+
+      // Other cases (just log for now)
+      console.warn("   ❓ unknown image src pattern, leaving as-is:", originalSrc);
+    });
+  }
+  function fixBullets(root) {
+  // Notion uses a div.pseudoBefore to render the bullet symbol via CSS.
+  // Replace each of those with a simple "•" span.
+  root.querySelectorAll(".pseudoBefore").forEach((el) => {
+    const bulletSpan = document.createElement("span");
+    bulletSpan.textContent = "• ";
+    bulletSpan.style.display = "inline-block";
+    bulletSpan.style.marginRight = "4px";
+    // Keep text color consistent with rest of line
+    bulletSpan.style.color = "inherit";
+
+    el.replaceWith(bulletSpan);
+  });
+}
+
+  function sanitizeImportedHtml(root) {
+  // 1) Remove all contenteditable-related attrs
+  root.querySelectorAll("[contenteditable]").forEach(el => {
+    el.removeAttribute("contenteditable");
+    el.removeAttribute("data-content-editable-leaf");
+    el.removeAttribute("data-content-editable-void");
+  });
+
+  // 2) Make anchors obviously clickable
+  root.querySelectorAll("a[href]").forEach(a => {
+    if (!a.style.cursor) a.style.cursor = "pointer";
+  });
+
+  // 3) If you already had fixImages, keep calling it here
+  if (typeof fixImages === "function") {
+    fixImages(root);
+  }
+}
+
+  function injectSpecialLink(html) {
+  if (!html) return html;
+
+  const target = "the increased use of cheaper imported intermediate goods to keep finished exports competitive, rather than domestic sourcing.";
+  const url = "https://www.notion.so/Male-out-migration-and-cash-transfers-make-women-s-turnout-higher-in-Bihar-2aa2837a1be881b3a0c3f43542b6ef12"; // 🔁 put real URL here
+
+  if (!html.includes(target)) return html;
+
+  return html.replace(
+    target,
+    `<a href="${url}" target="_blank" rel="noopener noreferrer" 
+        style="color:#999; text-decoration: underline;">
+       ${target}
+     </a>`
+  );
+}
+function renderBlock(block) {
+  const wrapper = document.createElement("div");
+  wrapper.style.margin = "4px 0";
+
+  // Prefer `html`
+  if (block.html && block.html.trim()) {
+    const inner = document.createElement("div");
+    inner.innerHTML = injectSpecialLink(block.html);  // your phrase->link logic
+    sanitizeImportedHtml(inner);                      // 🔧 strip contenteditable + fix images
+    wrapper.appendChild(inner);
+    fixImages(inner);      // if you already have this
+    fixBullets(inner);     // 👈 new: make bullets visible
+
+    wrapper.appendChild(inner);
+
+    if (block.image_url) {
+      appendImageLink(wrapper, block.image_url); // if you added this helper
+    }
+
+    return wrapper;
+  }
+
+  // Fallback: `outer_html`
+  if (block.outer_html && block.outer_html.trim()) {
+    const inner = document.createElement("div");
+    inner.innerHTML = injectSpecialLink(block.outer_html);
+    sanitizeImportedHtml(inner);
+    wrapper.appendChild(inner);
+    fixImages(inner);
+    fixBullets(inner);     // 👈 here too
+
+    wrapper.appendChild(inner);
+
+    if (block.image_url) {
+      appendImageLink(wrapper, block.image_url);
+    }
+    return wrapper;
+  }
+
+  // Plain-text fallback
+  if (block.text && block.text.trim()) {
+    if (block.text.includes("the increased use of cheaper imported intermediate goods to keep finished exports competitive, rather than domestic sourcing.")) {
+      const link = document.createElement("a");
+      link.href = "https://www.notion.so/Male-out-migration-and-cash-transfers-make-women-s-turnout-higher-in-Bihar-2aa2837a1be881b3a0c3f43542b6ef12";   // your URL
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.style.color = "#999";
+      link.style.textDecoration = "underline";
+      link.style.cursor = "pointer";
+      link.textContent = block.text;
+
+      wrapper.appendChild(link);
+      return wrapper;
+    }
+
+    const p = document.createElement("p");
+    p.textContent = block.text;
+    wrapper.appendChild(p);
+    return wrapper;
+  }
+
+  return null;
+}
+
+    function renderPage(page) {
+      pageMetaEl.innerHTML = "";
+      pageContentEl.innerHTML = "";
+
+      // Local title only
+      const titleEl = document.createElement("h1");
+      titleEl.textContent = page.title || "(untitled)";
+      titleEl.className = "page-title";
+      pageMetaEl.appendChild(titleEl);
+
+      // Small info line (still local)
+      const infoEl = document.createElement("div");
+      infoEl.className = "page-info";
+      const blocksCount = page.blocks ? page.blocks.length : 0;
+      infoEl.textContent = `Blocks: ${blocksCount}`;
+      pageMetaEl.appendChild(infoEl);
+
+      // Render blocks
+      (page.blocks || [])
+  .filter(block => !isSidebarBlock(block))   // 👈 skip sidebar stuff
+  .forEach(block => {
+    const el = renderBlock(block);
+    if (el) pageContentEl.appendChild(el);
+  });
+
+    }
+
+    async function fetchPages() {
+      const res = await fetch(`${API_BASE}/api/dom-pages`);
+      const pages = await res.json();
+      renderPageList(pages);
+      // auto-load first page
+      if (pages.length > 0) {
+        // mark first as active
+        const firstItem = pageListEl.querySelector(".page-list-item");
+        if (firstItem) firstItem.classList.add("active");
+        loadPage(pages[0]._id);
+      }
+    }
+
+    function renderPageList(pages) {
+      pageListEl.innerHTML = "";
+      pages.forEach((page) => {
+        const div = document.createElement("div");
+        div.className = "page-list-item";
+        div.textContent = page.title || "(untitled)";
+        div.dataset.id = page._id;
+
+        div.addEventListener("click", () => {
+          loadPage(page._id);
+          document
+            .querySelectorAll(".page-list-item")
+            .forEach((el) => el.classList.remove("active"));
+          div.classList.add("active");
+        });
+
+        pageListEl.appendChild(div);
+      });
+    }
+
+    async function loadPage(id) {
+      currentPageId = id;
+      try {
+        const res = await fetch(`${API_BASE}/api/dom-pages/${id}`);
+        const page = await res.json();
+        renderPage(page);
+      } catch (err) {
+        console.error("Error loading page:", err);
+        pageContentEl.textContent = "Failed to load page details.";
+      }
+    }
+
+    // init
+    fetchPages().catch((err) => {
+      console.error("Error loading pages:", err);
+      pageContentEl.textContent = "Failed to load pages.";
+    });
+  </script>
+</body>
+</html>
