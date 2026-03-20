@@ -5,7 +5,7 @@ A modern **Notion-inspired web platform** for managing and consuming educational
 Built as part of a full-stack MERN ecosystem with integrated student tracking (Tracker Pro).
 
 ---
-
+..
 ## 🚀 Features
 
 ### 📚 Content Management
